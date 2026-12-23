@@ -1,131 +1,180 @@
 # Paper to Speech
 
-Turn a published paper (PDF) into a natural-sounding narrated audio file,
-using Microsoft Edge's neural voices. Built specifically for academic
-papers rather than generic PDFs: it reconstructs correct reading order for
-two-column layouts, strips repeated headers/footers/page numbers, repairs
-hyphenated line breaks, gives section headings a distinct delivery, and
-produces a companion Markdown report of every table, figure, diagram, and
-map with its caption (since those can't be meaningfully read aloud).
+Turn a published paper (PDF) into a narrated MP3. Built for academic papers:
+it reconstructs two-column reading order, removes running headers, footers and
+page numbers, repairs hyphenated line breaks, reads scientific notation aloud,
+and produces a Markdown report of table and figure captions with page images.
+
+Speech can be generated **entirely offline** (Piper or Flite). Microsoft Edge
+voices are optional and require explicit consent on every run.
+
+Works with text-based English PDFs. There is no OCR.
 
 ## What it produces
 
-Running the script on a PDF gives you two things:
+Files are written to the output folder (the current folder by default).
 
-1. **`paper_reading.mp3`** — the paper narrated aloud in one neural voice,
-   with human-like pacing: punctuation-tiered pauses (a comma is a short
-   breath, a full stop is a longer beat, a paragraph break is longer
-   still), small randomized jitter in rate/pitch per line so it doesn't
-   sound metronomic, and a distinct slower/lower delivery for section
-   headings.
-2. **`paper_media.md`** — every detected `Figure N` / `Table N` caption,
-   grouped by type, each with an extracted or rendered image so you can
-   actually see the table/chart/diagram/map the audio only mentions by
-   caption.
+| Output | Contents |
+|---|---|
+| `narration.txt` | The exact text to be narrated |
+| `paper_media.md` | Captions by page, full-page images, any extracted embedded images, and automatically excluded lines |
+| `paper_media_images/` | Images referenced by the report (created when captions are found) |
+| `paper_reading.mp3` | The narration (not written on a dry run) |
+| `.paper_audio_cache/` | Reusable speech clips (only with `--resume`) |
 
-## Why not just read everything, including tables and equations?
+An existing MP3 is replaced only after the new one passes verification.
+The transcript, report and images are rewritten on each run, even if audio
+synthesis later fails.
 
-Text extracted from a PDF has no concept of a table grid, a chart, or a
-multi-line equation layout — it's just words at x/y positions. Reading
-that layout naively produces garbled nonsense (table cells strung together
-as a run-on sentence, equation fragments scattered out of order). Instead,
-this pipeline narrates the *caption* only ("Figure 3: regional distribution
-of...") and puts an actual picture of the item in `paper_media.md`.
+**Privacy:** these outputs contain copies of manuscript material. Use a
+separate, private output folder for each paper. Only the `edge` engine sends
+text off your machine (to Microsoft).
 
 ## Requirements
 
-- **R** (>= 4.0), with packages: `tuneR`, `seewave`, `stringr`, `pdftools`
-- **[edge-tts](https://github.com/rany2/edge-tts)** (Python): `pip install edge-tts`
-- **ffmpeg** on your `PATH`
-- **poppler** (system library `pdftools` depends on for PDF parsing/rendering)
+- **R** (>= 4.1)
+- **PDF reading:** the R package `pdftools`, or Poppler's `pdftotext`
+  (plus `pdftocairo` for page images)
+- **Optional:** Poppler's `pdfimages`, to extract embedded images
+- **For audio:** FFmpeg with `libmp3lame` and `loudnorm`, plus one engine:
 
-### Installing poppler
+| Engine | Needs | Runs |
+|---|---|---|
+| `piper` (default) | Piper executable, a local English `.onnx` model and its `.onnx.json` file | Offline |
+| `flite` | An FFmpeg build with the `flite` filter | Offline |
+| `edge` | [edge-tts](https://github.com/rany2/edge-tts) (`pip install edge-tts`) and `--allow-online` | Online |
 
-| Platform | Command |
-|---|---|
-| Ubuntu/Debian | `sudo apt-get install libpoppler-cpp-dev` |
-| macOS (Homebrew) | `brew install poppler` |
-| Windows | handled automatically by the `pdftools` binary package |
+The script downloads no models.
 
-### Installing the R packages
+### Installing the PDF tools
 
 ```r
-install.packages(c("tuneR", "seewave", "stringr", "pdftools"))
+install.packages("pdftools")
 ```
+
+| Platform | System packages |
+|---|---|
+| Ubuntu/Debian | `sudo apt-get install libpoppler-cpp-dev poppler-utils` |
+| macOS (Homebrew) | `brew install poppler` |
+| Windows | The `pdftools` binary package includes its Poppler library; command-line tools are installed separately |
+
+### Locating executables
+
+Programs are searched for on `PATH` and in common locations. To point to a
+specific one, set `FFMPEG_BIN`, `PIPER_BIN`, `EDGE_TTS_BIN`, `PDFTOTEXT_BIN`,
+`PDFTOCAIRO_BIN` or `PDFIMAGES_BIN`.
 
 ## Usage
 
 ```bash
-# 1. Clone the repo
 git clone https://github.com/<your-username>/paper-to-speech.git
 cd paper-to-speech
-
-# 2. Put your PDF in this folder (or point pdf_path at it)
-cp ~/Downloads/some-paper.pdf paper.pdf
-
-# 3. Run
-Rscript paper_to_speech.R
 ```
 
-Output files appear in the same folder: `paper_reading.mp3`,
-`paper_media.md`, and a `paper_media_images/` folder the markdown file
-references.
+### Command line
 
-## Configuration
+```bash
+# Run the built-in regression tests (no PDF or speech engine needed)
+Rscript paper_to_speech.R --self-test
 
-All settings are plain variables near the top of `paper_to_speech.R` —
-no command-line flags, just edit and re-run.
+# Preview the transcript and media report
+Rscript paper_to_speech.R paper.pdf --dry-run
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `pdf_path` | `"paper.pdf"` | Input PDF |
-| `output_mp3` | `"paper_reading.mp3"` | Audio output filename |
-| `reading_voice` | Aria (en-US) | Neural voice/rate/pitch for body text — run `edge-tts --list-voices` for options |
-| `heading_voice` | Aria, -10% rate, -2Hz pitch | Delivery used for section headings |
-| `skip_references_section` | `TRUE` | Stop narrating once References/Bibliography is reached |
-| `strip_inline_citations` | `TRUE` | Drop `[12]` and `(Smith et al., 2020)` style citations from the audio |
-| `read_figure_table_captions` | `TRUE` | Speak captions in the audio too (captions are always captured into the media report regardless) |
-| `read_pdf_title_as_intro` | `TRUE` | Speak the PDF's metadata title first, if present |
-| `enable_column_detection` | `TRUE` | Reconstruct two-column reading order (turn off for single-column PDFs if you see odd reordering) |
-| `header_lines_to_check` / `footer_lines_to_check` | `3` | How many lines from the top/bottom of each page count as the "header/footer zone" |
-| `header_footer_freq_threshold` | `0.4` | A line repeating on ≥ this fraction of pages is treated as boilerplate and removed |
-| `media_report_md` | `"paper_media.md"` | Markdown report filename |
-| `media_images_dir` | `"paper_media_images"` | Folder for extracted/rendered images |
-| `media_render_dpi` | `150` | Resolution for full-page renders used as a fallback image |
+# Offline neural voice
+Rscript paper_to_speech.R paper.pdf --model=en_US-lessac-medium.onnx --resume
 
-## How it works (short version)
+# Offline, no model file
+Rscript paper_to_speech.R paper.pdf --engine=flite
 
-1. **Extract** — `pdftools::pdf_data()` gets word-level positions per page.
-2. **Reorder** — for two-column pages, reads the full left column top to
-   bottom, then the full right column, instead of interleaving both.
-3. **Clean** — removes lines that repeat across pages (running headers,
-   journal name, DOI, page numbers), repairs hyphenated line breaks, and
-   expands common math symbols/abbreviations.
-4. **Structure** — detects section headings (numbered, ALL-CAPS, or known
-   names like "Discussion") and table/figure captions, and pulls the
-   captions out into a separate media stream.
-5. **Media report** — for each page with a caption, extracts embedded
-   raster images (`pdf_images()`) and/or renders the full page to PNG
-   (`pdf_convert()`) as a fallback for vector-drawn charts/diagrams.
-6. **Narrate** — sentence-aware chunking (never splits mid-sentence),
-   punctuation-tiered pause lengths, and small per-line jitter, fed to
-   `edge-tts`, then concatenated, normalized, and exported to MP3.
+# Microsoft online voices
+Rscript paper_to_speech.R paper.pdf --engine=edge --allow-online
+```
+
+The default engine is Piper, so an audio run needs `--model` or the
+`PIPER_MODEL` environment variable.
+
+### From R or RStudio
+
+```r
+source("paper_to_speech.R")
+paper_to_speech("paper.pdf", dry_run = TRUE)
+paper_to_speech("paper.pdf", model = "en_US-lessac-medium.onnx", resume = TRUE)
+```
+
+## Options
+
+No need to edit the script. Use command-line options or function arguments.
+
+| CLI option | R argument | Default | Meaning |
+|---|---|---|---|
+| `paper.pdf` | `pdf_path` | `"paper.pdf"` | Input PDF |
+| `--out=DIR` | `out_dir` | `"."` | Output folder |
+| `--dry-run` | `dry_run` | off | Transcript and media report only |
+| `--engine=NAME` | `engine` | `piper` | `piper`, `flite` or `edge` |
+| `--model=FILE` | `model` | `PIPER_MODEL` | Piper model |
+| `--voice=NAME` | `voice` | `en-US-AriaNeural` | Edge voice only |
+| `--allow-online` | `allow_online` | off | Consent to send text to Microsoft |
+| `--resume` | `resume` | off | Cache and reuse validated speech clips |
+| `--backend=NAME` | `backend` | `auto` | `auto`, `pdftools` or `poppler` |
+| `--regions=FILE` | `regions` | none | Page areas to exclude (see below) |
+| `--single-column` | `enable_column_detection = FALSE` | detection on | Disable column detection |
+| `--keep-tables` | `skip_tables = FALSE` | exclusion on | Keep suspected table rows and plot labels |
+| `--keep-references` | `skip_references_section = FALSE` | skipped | Narrate references |
+| `--keep-citations` | `strip_inline_citations = FALSE` | stripped | Keep inline citations |
+| `--keep-numeric` | `numeric_citations = FALSE` | stripped | Keep bracketed numbers |
+| `--skip-captions` | `read_figure_table_captions = FALSE` | read | Put captions in the report only |
+| `--no-title` | `read_pdf_title_as_intro = FALSE` | added | Don't add the PDF metadata title |
+| `--no-rasters` | `extract_rasters = FALSE` | extracted | Skip embedded image extraction |
+| `--seed=N` | `seed` | `2026` | Seed for reproducible pacing variation |
+| `--dpi=N` | `media_render_dpi` | `150` | Page image resolution (36–600) |
+| `--bitrate=RATE` | `bitrate` | `96k` | MP3 bitrate (`48k` to `160k`, standard steps) |
+
+Run with `--help` for the built-in summary.
+
+### Excluding page regions
+
+For complex pages, supply a CSV (or, from R, a data frame). Coordinates are
+PDF points measured from the top left. Text whose centre falls inside a
+rectangle is excluded.
+
+```csv
+page,xmin,ymin,xmax,ymax
+3,50,80,560,320
+```
+
+## How it works
+
+1. **Extract** word positions using `pdftools` or Poppler.
+2. **Order** the text, reading two columns in turn while keeping full-width
+   titles and headings in place.
+3. **Clean** repeated margin lines and page numbers, hyphenation, ligatures,
+   citations, units, chemical formulas and math symbols.
+4. **Filter** likely table rows and plot labels. Excluded lines are listed in
+   the report for review.
+5. **Structure** headings and captions. Narration stops at the references and
+   resumes at an appendix or supplementary section.
+6. **Report** each captioned page with a full-page image. Embedded images are
+   listed by page and are not matched to individual captions.
+7. **Narrate** in chunks, split at sentences, then clauses, then spaces if
+   needed, with varied pauses and speaking rate. Pitch variation applies to
+   Edge only.
+8. **Verify** each speech clip (with one retry), then join, loudness-normalize
+   and check the final MP3.
 
 ## Known limitations
 
-- Column detection is a per-page heuristic. Complex multi-panel layouts or
-  heavily figure-interspersed pages may reorder imperfectly.
-- Heading detection is pattern-based; unusual heading styles may be missed
-  (read as body text) or an occasional short ALL-CAPS sentence may be
-  mistaken for a heading.
-- Table bodies, figures, and complex multi-line equations are **not**
-  narrated as data — only their captions are spoken. See `paper_media.md`
-  for the actual visual content.
-- Caption detection looks for lines starting `Figure N` / `Fig. N` /
-  `Table N`; captions using other conventions won't be picked up
-  automatically.
-- Citation stripping is a regex heuristic; unusual citation styles may
-  partially survive.
+- Check `narration.txt` before relying on the audio. Layouts, equations, dates
+  and citations can be misread.
+- Column, heading, table and plot-label detection are heuristics.
+- Table bodies and figures are not meant to be narrated, but some text from
+  them may slip through.
+- Captions must begin with `Figure`, `Fig.` or `Table`. Labels such as
+  `Table A1` are missed, and `Figure 2.1` is read as Figure 2.
+- A caption spanning several sentences or capitalized lines may be cut short,
+  with the rest narrated as body text.
+- Some citations remain, including those attached directly to a word
+  (`results[12]`) or beginning with words such as "see".
+- Scanned pages need OCR first.
 
 ## License
 
