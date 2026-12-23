@@ -1,5 +1,4 @@
 #!/usr/bin/env Rscript
-# Paper2Speech, revised from mmbateni/Paper2Speech at aa9bdcf (MIT).
 # Save as UTF-8. R >= 4.1. Run in RStudio with source("paper_to_speech.R").
 # install.packages("pdftools")
 # paper_to_speech("paper.pdf", dry_run = TRUE)
